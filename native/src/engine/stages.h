@@ -50,9 +50,12 @@ struct GazeSet {
   Gaze guide;
 };
 struct Sound {
-  std::vector<float> reference;  // [32, 2, reference_t]: the clip's sound centre-cropped to reference_t x 800 samples (the ref_audio rows)
-  std::vector<float> target;     // [32, 2, target_t]: the clip's sound on the target's audio grid (the preserved audio)
-  int reference_t = 0, target_t = 0;
+  // One entry per discrete voice reference (<Audio 1..N>), each [32, 2, ref_t[i]]: the ref_audio rows.
+  // Empty when the render has no voice refs; the soundtrack path (--audio <path> / guide sound) keeps one entry.
+  std::vector<std::vector<float>> references;
+  std::vector<int> ref_t;  // per-ref steps, aligned with references; reference_t = sum(ref_t)
+  std::vector<float> target;  // [32, 2, target_t]: the clip's sound on the target's audio grid (the preserved audio)
+  int reference_t = 0, target_t = 0;  // reference_t = total ref_audio steps across all refs
 };
 struct Encoded {
   Prompt prompt;
@@ -93,6 +96,7 @@ struct Geometry {
   std::vector<SheetGeometry> sheets;                        // each reference picture as the encoders read it (<Picture 1..N>)
   int sound_cut = 0, sound_samples = 0;                     // the clip's sound as the render keeps it: samples of the input, then at the audio VAE's 32 kHz
   int reference_t = 0, reference_offset = 0;                // the reference rows' steps, and the 32 kHz sample the centre crop starts at
+  std::vector<int> audio_ref_t;                             // per voice ref (<Audio 1..N>): its ref_audio steps; reference_t = sum(audio_ref_t)
 };
 // Resolves h3_inputs::sheets[0..sheet_count-1], or wraps legacy sheet/sheet_width/sheet_height when sheet_count == 0.
 std::vector<h3_picture> input_sheets(const h3_inputs& inputs);

@@ -485,6 +485,38 @@ Guide Codecs::encode_guide(const h3_inputs& in, const Geometry& g, Arena& arena,
 }
 
 Sound Codecs::encode_sound(const h3_inputs& in, const Geometry& g, Arena& arena, cudaStream_t stream) {
+  // Voice refs (<Audio 1..N>): each wav is its own ref_audio span, encoded alone with crop {0, rt_i};
+  // a soundtrack, when also present, keeps only its target rows and no longer owns the ref region.
+  if (!g.audio_ref_t.empty()) {
+    audio_vae::HostModel& aud = impl_->ensure_audio();
+    Sound out;
+    if (in.audio_ref_count != int(g.audio_ref_t.size()) || !in.audio_ref_samples || !in.audio_ref_counts || !in.audio_ref_rates)
+      throw std::runtime_error("encode_sound: the voice refs' arrays must match audio_ref_t");
+    for (int i = 0; i < in.audio_ref_count; ++i) {
+      const audio_vae::Wave wave = audio_vae::resample(in.audio_ref_samples[i], in.audio_ref_counts[i], 2, in.audio_ref_rates[i]);
+      ensure_arena(arena, audio_vae::scratch_bytes(aud, g.audio_ref_t[i]));
+      const std::vector<audio_vae::Crop> crops{audio_vae::Crop{0, g.audio_ref_t[i]}};
+      std::vector<std::vector<float>> latents = audio_vae::encode(aud, wave, crops, arena.at(0), stream);
+      out.references.push_back(std::move(latents.at(0)));
+      out.ref_t.push_back(g.audio_ref_t[i]);
+    }
+    int total = 0;
+    for (const int t : out.ref_t) total += t;
+    out.reference_t = total;
+    if (in.audio && g.sound_cut > 0) {
+      const audio_vae::Wave wave = audio_vae::resample(in.audio, g.sound_cut, in.audio_channels, in.audio_rate);
+      ensure_arena(arena, audio_vae::scratch_bytes(aud, g.audio_t));
+      const std::vector<audio_vae::Crop> tgt_crops{audio_vae::Crop{0, g.audio_t}};
+      std::vector<std::vector<float>> latents = audio_vae::encode(aud, wave, tgt_crops, arena.at(0), stream);
+      out.target = std::move(latents.at(0));
+      out.target_t = g.audio_t;
+    }
+    if (!impl_->should_keep_resident()) {
+      std::lock_guard<std::mutex> lock(impl_->state_mu);
+      impl_->audio.reset();
+    }
+    return out;
+  }
   if (!in.audio || g.sound_cut <= 0) {
     impl_->prep_sound_wave.reset();
     return Sound{};
@@ -500,7 +532,13 @@ Sound Codecs::encode_sound(const h3_inputs& in, const Geometry& g, Arena& arena,
     std::lock_guard<std::mutex> lock(impl_->state_mu);
     impl_->audio.reset();
   }
-  return Sound{std::move(latents[0]), std::move(latents[1]), ref_crop.steps, tgt_crop.steps};
+  Sound out;
+  out.references.push_back(std::move(latents[0]));
+  out.ref_t.push_back(ref_crop.steps);
+  out.target = std::move(latents[1]);
+  out.target_t = tgt_crop.steps;
+  out.reference_t = ref_crop.steps;
+  return out;
 }
 
 std::size_t Codecs::guide_scratch_bytes(const Geometry& g) const {

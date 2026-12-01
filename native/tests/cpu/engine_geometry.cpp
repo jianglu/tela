@@ -59,7 +59,11 @@ engine::Encoded pieces_for(const engine::Geometry& g, int text_rows) {
   e.sheet = {std::vector<float>(std::size_t(24) * (g.sheet_height / 16) * (g.sheet_width / 16)), g.sheet_height / 16, g.sheet_width / 16};
   const int guide_t = (g.guide_frames - 5) / 17 * 5 + 2;
   e.guide = {std::vector<float>(std::size_t(24) * guide_t * (g.guide_height / 16) * (g.guide_width / 16)), guide_t, g.guide_height / 16, g.guide_width / 16};
-  e.sound = {std::vector<float>(std::size_t(64) * g.reference_t), std::vector<float>(std::size_t(64) * g.audio_t), g.reference_t, g.audio_t};
+  e.sound.references.assign(1, std::vector<float>(std::size_t(64) * g.reference_t));
+  e.sound.ref_t.assign(1, g.reference_t);
+  e.sound.target.assign(std::size_t(64) * g.audio_t, 0.0f);
+  e.sound.target_t = g.audio_t;
+  e.sound.reference_t = g.reference_t;
   return e;
 }
 

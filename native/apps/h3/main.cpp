@@ -31,6 +31,8 @@ struct Cli {
   std::vector<fs::path> guides;
   std::vector<cli::SheetRef> sheets;
   fs::path audio, output;
+  std::vector<fs::path> audio_refs;  // discrete voice refs (<Audio 1..N>), one --ref per voice
+
   std::string prompt, prompt_neg, request;
   bool has_prompt = false;
   float cfg = 0.0f;
@@ -125,8 +127,9 @@ Cli parse_render(const std::vector<std::string>& args) {
       else if (ref.kind == cli::RefKind::video) {
         cli.guides.push_back(ref.path);
         if (!ref.guide_mp_text.empty()) cli.options.push_back("guide_megapixels=" + ref.guide_mp_text);
-      } else cli.audio = ref.path;
-    } else if (key == "prompt") { cli.prompt = cli::resolve_prompt_text(cur.need(key, eq)); cli.has_prompt = true; }
+      } else cli.audio_refs.push_back(ref.path);
+      if (cli.audio_refs.size() > 3)
+        usage("at most 3 voice refs (<Audio 1..3>, the model's maximum)");    } else if (key == "prompt") { cli.prompt = cli::resolve_prompt_text(cur.need(key, eq)); cli.has_prompt = true; }
     else if (key == "prompt-neg" || key == "prompt_neg") cli.prompt_neg = cli::resolve_prompt_text(cur.need(key, eq));
     else if (key == "cfg" || key == "cfg-scale" || key == "cfg_scale") {
       cli.cfg = parse_flag_float(key, cur.need(key, eq));
@@ -164,6 +167,13 @@ Cli parse_render(const std::vector<std::string>& args) {
         cli.guides.push_back(line.substr(first, line.find_last_not_of(" \t\r") - first + 1));
   }
   if (cli.output.empty() && !cli.request.empty()) usage("-o is missing");
+  // Voice refs (<Audio 1..N>) generate their own dialogue; default to --audio generate unless a mode was given.
+  if (!cli.audio_refs.empty()) {
+    bool has_explicit_mode = false;
+    for (const std::string& o : cli.options) if (o.starts_with("audio=")) has_explicit_mode = true;
+    if (!has_explicit_mode) cli.options.push_back("audio=generate");
+  }
+
   return cli;
 }
 
@@ -306,15 +316,18 @@ void render_clips(const Cli& cli) {
   for (const fs::path& g : cli.guides) if (!fs::exists(g)) throw std::runtime_error("no such guide " + g.string());
   for (const cli::SheetRef& s : cli.sheets) if (!fs::exists(s.path)) throw std::runtime_error("no such reference image " + s.path.string());
   if (!cli.audio.empty() && !fs::exists(cli.audio)) throw std::runtime_error("no such audio " + cli.audio.string());
+  for (const fs::path& a : cli.audio_refs) if (!fs::exists(a)) throw std::runtime_error("no such voice ref " + a.string());
   const std::vector<fs::path> files = outputs_of(cli);
   const std::size_t run_count = std::max<std::size_t>(1, cli.guides.size());
 
-  struct InitialMedia { std::vector<engine::Picture> sheets; engine::Pcm sound; engine::Clip first_clip; };
+  struct InitialMedia { std::vector<engine::Picture> sheets; engine::Pcm sound; engine::Clip first_clip;
+                        std::vector<engine::Pcm> audio_refs; };
   auto init_fut = std::async(std::launch::async, [&] {
     InitialMedia m;
     m.sheets.reserve(cli.sheets.size());
     for (const cli::SheetRef& s : cli.sheets) m.sheets.push_back(engine::read_picture(s.path));
     if (!cli.audio.empty()) m.sound = engine::read_pcm(cli.audio);
+    for (const fs::path& a : cli.audio_refs) m.audio_refs.push_back(engine::read_pcm(a));
     if (!cli.guides.empty()) m.first_clip = engine::read_clip(cli.guides[0]);
     return m;
   });
@@ -344,7 +357,8 @@ void render_clips(const Cli& cli) {
       }
       const int eff_frames = (cli.frames == 0 && cli::is_image_output_ext(files[i])) ? 1 : cli.frames;
       const h3_inputs inputs = cli::build_inputs(clip, sheet_views, cli.prompt, !cli.audio.empty(), init.sound,
-                                                 cli.width, cli.height, eff_frames, cli.seed, cli.prompt_neg, cli.cfg);
+                                                 cli.width, cli.height, eff_frames, cli.seed, cli.prompt_neg, cli.cfg,
+                                                 init.audio_refs);
       bool had_preview = false;
       const h3_outputs out = render_with_hud(engine, inputs, files[i].filename().string(), detach, had_preview);
       flush_write();

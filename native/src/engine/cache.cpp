@@ -83,6 +83,11 @@ Cache::Result Cache::refresh(const h3_inputs& in, const Geometry& g, bool is_byp
     sound_key.put(identity_).put(g.audio_t).put(g.reference_t).put(g.reference_offset).put(g.sound_cut)
              .put(in.audio_rate).put(in.audio_channels);
     if (audio_bytes > 0) sound_key.put(in.audio, audio_bytes);
+    sound_key.put(int(g.audio_ref_t.size()));
+    for (int i = 0; i < in.audio_ref_count && i < int(g.audio_ref_t.size()); ++i) {
+      sound_key.put(g.audio_ref_t[i]).put(in.audio_ref_counts[i]).put(in.audio_ref_rates[i]);
+      sound_key.put(in.audio_ref_samples[i], std::size_t(in.audio_ref_counts[i]) * 2 * sizeof(float));
+    }
 
     wanted_bytes[sheet] = std::make_shared<const std::vector<std::uint8_t>>(sheet_key.take());
     wanted_bytes[guide] = std::make_shared<const std::vector<std::uint8_t>>(guide_key.take());
@@ -90,7 +95,8 @@ Cache::Result Cache::refresh(const h3_inputs& in, const Geometry& g, bool is_byp
 
     const std::uint8_t has_soundtrack = (in.audio != nullptr && g.sound_cut > 0) ? 1 : 0;
     Key prompt_hdr;
-    prompt_hdr.put(identity_).put(std::string(in.prompt)).put(has_soundtrack).put(g.width).put(g.height).put(g.frames);
+    prompt_hdr.put(identity_).put(std::string(in.prompt)).put(has_soundtrack).put(int(g.audio_ref_t.size()))
+             .put(g.width).put(g.height).put(g.frames);
     wanted_prompt = PromptKey{prompt_hdr.take(), wanted_bytes[sheet], wanted_bytes[guide]};
 
     cached[prompt] = !prompt_key_.empty() && prompt_key_.matches(wanted_prompt);
@@ -111,7 +117,7 @@ Cache::Result Cache::refresh(const h3_inputs& in, const Geometry& g, bool is_byp
   // GPU codecs, never CPU mock unit tests).
   const bool has_sheets = !pics.empty();
   const bool has_guide = g.guide_frames > 0 && in.guide != nullptr;
-  const bool has_sound = in.audio != nullptr && g.sound_cut > 0;
+  const bool has_sound = (in.audio != nullptr && g.sound_cut > 0) || !g.audio_ref_t.empty();
   const bool need_piece[piece_count] = {true, has_sheets, has_guide, has_sound};
   const bool has_vae_miss = (has_sheets && !cached[sheet]) || (has_guide && !cached[guide]) || (has_sound && !cached[sound]);
   const bool run_overlap = encoders_.prepare && !cached[prompt] && has_vae_miss && should_overlap_encode();

@@ -149,7 +149,12 @@ Tokens present(const Tokenizer& tokenizer, const Picture& sheet) {
 Tokens present(const Tokenizer& tokenizer, const Clip& clip, int prefix_rows, float prefix_position) {
   Tokens out;
   std::vector<std::pair<int, int>> spans;
-  if (clip.has_soundtrack) append_text(out, tokenizer, "<Audio 1>: ");
+  if (clip.audio_ref_count > 0) {
+    for (int i = 1; i <= clip.audio_ref_count; ++i)
+      append_text(out, tokenizer, "<Audio " + std::to_string(i) + ">: ");
+  } else if (clip.has_soundtrack) {
+    append_text(out, tokenizer, "<Audio 1>: ");
+  }
   if (!clip.guide.empty()) {
     append_text(out, tokenizer, "<Video 1>: ");
     const int n = int(clip.guide.size());

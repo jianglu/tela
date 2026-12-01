@@ -137,7 +137,7 @@ int main() {
     const auto o_tgt = check::read<double>(aud_oracle, "latent_tgt");
     const auto r_ref = check::read<float>(aud_ref, "latent_ref");
     const auto r_tgt = check::read<float>(aud_ref, "latent_tgt");
-    const double err_aref = rel_l2(enc.sound.reference.data(), o_ref.data(), o_ref.size());
+    const double err_aref = rel_l2(enc.sound.references.at(0).data(), o_ref.data(), o_ref.size());
     const double bar_aref = rel_l2(r_ref.data(), o_ref.data(), o_ref.size());
     const double err_atgt = rel_l2(enc.sound.target.data(), o_tgt.data(), o_tgt.size());
     const double bar_atgt = rel_l2(r_tgt.data(), o_tgt.data(), o_tgt.size());

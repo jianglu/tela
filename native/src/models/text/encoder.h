@@ -25,12 +25,14 @@ struct Picture {
   std::vector<std::uint8_t> vision_keep;  // optional per-merged-vision-token keep mask (empty = keep all)
 };
 
-// What one clip adds after the shared prefix: "<Audio 1>: " (when the guide has its soundtrack), "<Video 1>: ", the
-// guide's 2-frame blocks with their timestamps, then the prompt (the reference puts the prompt after the guide).
+// What one clip adds after the shared prefix: "<Audio 1..N>: " (one prefix per discrete voice ref), or a single
+// "<Audio 1>: " when the guide has its soundtrack, "<Video 1>: ", the guide's 2-frame blocks with their timestamps,
+// then the prompt (the reference puts the prompt after the guide).
 struct Clip {
   std::string prompt;
   std::vector<Picture> guide;  // the guide's frames at 2 fps (every 12th frame at 24 fps), before the odd-count pad
   bool has_soundtrack = true;
+  int audio_ref_count = 0;  // discrete voice refs (<Audio 1..N>); 0 keeps the single soundtrack "<Audio 1>: " behavior
   std::vector<std::uint8_t> vision_keep;  // optional per-merged-vision-token keep mask across guide blocks (empty = keep all)
   bool capture_saliency = false;          // capture Layer-24 & Layer-40 prompt->ref attention weights for PCRG
 };

@@ -208,8 +208,19 @@ inline void write_output_media(const h3_outputs& outputs, const std::filesystem:
 inline h3_inputs build_inputs(const engine::Clip& clip, const std::vector<h3_picture>& sheet_views,
                               const std::string& prompt, bool has_external_audio, const engine::Pcm& sound,
                               int width, int height, int frames, std::uint64_t seed,
-                              const std::string& prompt_neg = {}, float cfg_scale = 0.0f) {
+                              const std::string& prompt_neg = {}, float cfg_scale = 0.0f,
+                              const std::vector<engine::Pcm>& audio_refs = {}) {
   h3_inputs in{};
+  // Discrete voice refs (<Audio 1..N>): one ref_audio segment + one "<Audio i>: " prefix per wav, in order.
+  thread_local static std::vector<const float*> ref_samples;  // the caller keeps the Pcm vectors alive for the render's duration
+  thread_local static std::vector<int> ref_counts, ref_rates;
+  ref_samples.clear(), ref_counts.clear(), ref_rates.clear();
+  for (const engine::Pcm& pcm : audio_refs) {
+    if (pcm.samples.empty() || pcm.rate <= 0) throw std::runtime_error("a voice ref has no samples or rate");
+    ref_samples.push_back(pcm.samples.data()), ref_counts.push_back(int(pcm.samples.size() / 2)), ref_rates.push_back(pcm.rate);
+  }
+  in.audio_ref_samples = ref_samples.data(), in.audio_ref_counts = ref_counts.data(), in.audio_ref_rates = ref_rates.data();
+  in.audio_ref_count = int(audio_refs.size());
   if (!clip.frames.empty() && clip.count > 0) {
     in.guide = clip.frames.data(), in.guide_frames = clip.count, in.guide_width = clip.width, in.guide_height = clip.height, in.guide_fps = 24.f;
   }

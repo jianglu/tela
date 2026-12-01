@@ -51,6 +51,13 @@ typedef struct {
   int sheet_count;
   const char* prompt_neg;  // optional negative prompt for CFG (NULL = none)
   float cfg_scale;         // <= 1.0 disables CFG (default 0)
+  // Discrete voice-timbre references (<Audio 1..N>), each its own ref_audio segment; NULL when absent.
+  // Unlike `audio` (the clip's soundtrack, pinned or denoised as one region), every ref keeps its own span
+  // and its own "<Audio i>: " presentation prefix.
+  const float* const* audio_ref_samples;  // [audio_ref_count] each PCM [audio_ref_counts[i], 2]
+  const int* audio_ref_counts;            // PCM frame pairs per ref
+  const int* audio_ref_rates;             // per-ref sample rate
+  int audio_ref_count;
 } h3_inputs;
 
 // Engine-owned until the next h3_render or h3_close.

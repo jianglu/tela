@@ -75,7 +75,11 @@ void test_sparse_pack_and_spark() {
   e.prompt.states.resize(10 * model::text_dim);
   e.sheet = {std::vector<float>(24 * 1 * 4 * 4, 0.25f), 4, 4, {}};
   e.guide = {std::vector<float>(24 * 7 * 4 * 4, 0.5f), 7, 4, 4, {}};
-  e.sound = {std::vector<float>(32 * 2 * 10, 0.1f), std::vector<float>(32 * 2 * 10, 0.1f), 10, 10};
+  e.sound.references.assign(1, std::vector<float>(32 * 2 * 10, 0.1f));
+  e.sound.ref_t.assign(1, 10);
+  e.sound.target.assign(32 * 2 * 10, 0.1f);
+  e.sound.target_t = 10;
+  e.sound.reference_t = 10;
 
   h3_inputs in{};
   in.guide_frames = 22;  // latent_frames(22) = 7
@@ -103,8 +107,11 @@ void test_sparse_pack_and_spark() {
   const int gh = g.guide_height / 16, gw = g.guide_width / 16, gt = latent_frames(g.guide_frames);
   e.sheet = {std::vector<float>(std::size_t(24) * sh * sw, 0.25f), sh, sw, {}};
   e.guide = {std::vector<float>(std::size_t(24) * gt * gh * gw, 0.5f), gt, gh, gw, {}};
-  e.sound = {std::vector<float>(std::size_t(32) * 2 * g.reference_t, 0.1f),
-             std::vector<float>(std::size_t(32) * 2 * g.audio_t, 0.1f), g.reference_t, g.audio_t};
+  e.sound.references.assign(1, std::vector<float>(std::size_t(32) * 2 * g.reference_t, 0.1f));
+  e.sound.ref_t.assign(1, g.reference_t);
+  e.sound.target.assign(std::size_t(32) * 2 * g.audio_t, 0.1f);
+  e.sound.target_t = g.audio_t;
+  e.sound.reference_t = g.reference_t;
 
   const model::Request dense_req = pack(e, in, ps);
 

@@ -110,10 +110,11 @@ int main() {
     for (float& v : encoded.sound.target) v /= 4.f;
     encoded.sound.target_t = ref.audio_t;
     encoded.sound.reference_t = int(ref.cond_audio.size() / 64);
-    encoded.sound.reference.resize(ref.cond_audio.size());
+    encoded.sound.ref_t.assign(1, encoded.sound.reference_t);
+    encoded.sound.references.assign(1, std::vector<float>(ref.cond_audio.size()));
     for (int s = 0; s < 2; ++s)
       for (int k = 0; k < encoded.sound.reference_t; ++k)
-        for (int c = 0; c < 32; ++c) encoded.sound.reference[(std::size_t(c) * 2 + s) * encoded.sound.reference_t + k] = ref.cond_audio[(std::size_t(s) * encoded.sound.reference_t + k) * 32 + c];
+        for (int c = 0; c < 32; ++c) encoded.sound.references[0][(std::size_t(c) * 2 + s) * encoded.sound.reference_t + k] = ref.cond_audio[(std::size_t(s) * encoded.sound.reference_t + k) * 32 + c];
 
     // The crush clip as ffprobe reports it, a 2836x3544 sheet, and the 3 s of 48 kHz sound the H3 node reads.
     float sound_sample = 0;
@@ -208,7 +209,7 @@ int main() {
     check::require(error_with(bad, settings, inputs).find("the sheet") != std::string::npos, "a sheet of the wrong grid is not refused naming the sheet");
     bad = encoded, bad.sound.target_t -= 1, bad.sound.target.resize(std::size_t(64) * bad.sound.target_t);
     check::require(error_with(bad, settings, inputs).find("target has") != std::string::npos, "a target sound of the wrong length is not refused");
-    bad = encoded, bad.sound.reference_t += 1, bad.sound.reference.resize(std::size_t(64) * bad.sound.reference_t);
+    bad = encoded, ++bad.sound.ref_t[0], bad.sound.references[0].resize(std::size_t(64) * bad.sound.ref_t[0]);
     check::require(error_with(bad, settings, inputs).find("reference has") != std::string::npos, "a reference sound of the wrong length is not refused");
     engine::PackSettings flat = settings;
     flat.knots = {1.f, 1.f, 0.f};
@@ -397,7 +398,8 @@ int main() {
       lenc.guide.latent.resize(std::size_t(24) * long_t * lenc.guide.h * lenc.guide.w);
       for (std::size_t i = 0; i < lenc.guide.latent.size(); ++i) lenc.guide.latent[i] = float(int(i % 73) - 36) * 0.03f;
       lenc.sound.reference_t = lg.reference_t;
-      lenc.sound.reference.assign(std::size_t(32) * 2 * lg.reference_t, 0.1f);
+      lenc.sound.ref_t.assign(1, lg.reference_t);
+      lenc.sound.references.assign(1, std::vector<float>(std::size_t(32) * 2 * lg.reference_t, 0.1f));
       lenc.sound.target_t = lg.audio_t;
       lenc.sound.target.assign(std::size_t(32) * 2 * lg.audio_t, 0.2f);
 

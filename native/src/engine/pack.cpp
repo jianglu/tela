@@ -254,12 +254,32 @@ void check_pieces(const Encoded& e, const Geometry& g, AudioMode audio_mode) {
   const auto latent_size = [](int steps) { return std::size_t(audio_in) * audio_streams * steps; };
   if (eff_audio == AudioMode::forced && g.reference_t <= 0)
     refuse("the render needs the clip's sound (forced audio); pass --audio generate or --audio none for silent inputs");
-  if ((eff_audio == AudioMode::forced || (eff_audio == AudioMode::generate && g.reference_t > 0)) &&
-      (e.sound.reference_t != g.reference_t || e.sound.reference.size() != latent_size(e.sound.reference_t)))
-    refuse("the sound's reference has " + std::to_string(e.sound.reference_t) + " audio steps, the inputs need " + std::to_string(g.reference_t));
+  if (eff_audio == AudioMode::forced || (eff_audio == AudioMode::generate && g.reference_t > 0)) {
+    int encoded_ref_t = 0;
+    for (const int t : e.sound.ref_t) encoded_ref_t += t;
+    const std::size_t want_refs = g.audio_ref_t.empty() ? 1 : g.audio_ref_t.size();
+    if (e.sound.ref_t.size() != want_refs)
+      refuse("the sound has " + std::to_string(e.sound.ref_t.size()) + " voice refs, the inputs need " + std::to_string(want_refs));
+    if (encoded_ref_t != g.reference_t)
+      refuse("the sound's reference has " + std::to_string(encoded_ref_t) + " audio steps, the inputs need " + std::to_string(g.reference_t));
+  }
   if (eff_audio == AudioMode::forced &&
       (e.sound.target_t != g.audio_t || e.sound.target.size() != latent_size(e.sound.target_t)))
     refuse("the sound's target has " + std::to_string(e.sound.target_t) + " audio steps, the target needs " + std::to_string(g.audio_t));
+}
+
+// The ref_audio rows' total steps.
+int ref_audio_total(const std::vector<int>& ts) {
+  int total = 0;
+  for (const int t : ts) total += t;
+  return total;
+}
+
+// All ref-audio latents concatenated in segment order (the audio_rows source for both pack paths).
+std::vector<float> concat_refs(const Sound& sound) {
+  std::vector<float> out;
+  for (const auto& ref : sound.references) out.insert(out.end(), ref.begin(), ref.end());
+  return out;
 }
 
 struct SequenceSlice {
@@ -270,7 +290,7 @@ struct SequenceSlice {
   int video_t = 0;
   int audio_t = 0;
   bool has_ref_audio = false;
-  int ref_audio_t = 0;
+  std::vector<int> ref_audio_ts;  // per-ref_audio segment lengths; the sum is the old single ref_audio_t
   bool has_guide = false;
   const Frame& guide;
   int guide_t = 0;
@@ -302,9 +322,13 @@ PackedSequence pack_sequence(const SequenceSlice& s) {
     seq.video_sparse(Kind::ref_img, 1, frame_of(sh.h, sh.w), cursor, sh.keep);
     cursor += 1.0;
   }
-  if (s.has_ref_audio && s.ref_audio_t > 0) {
+  if (s.has_ref_audio && !s.ref_audio_ts.empty()) {
     const Frame& audio_ref_frame = s.has_guide ? s.guide : s.target;
-    seq.audio(Kind::ref_audio, s.ref_audio_t, ref_cursor, audio_ref_frame.col_at.front(), audio_ref_frame.col_at.back());
+    double audio_cursor = ref_cursor;
+    for (const int rt : s.ref_audio_ts) {
+      seq.audio(Kind::ref_audio, rt, audio_cursor, audio_ref_frame.col_at.front(), audio_ref_frame.col_at.back());
+      audio_cursor += double(rt);
+    }
   }
   if (s.has_guide) {
     if (s.pcrg_active) {
@@ -314,7 +338,8 @@ PackedSequence pack_sequence(const SequenceSlice& s) {
     }
   }
   const double target_cursor =
-      ref_cursor + std::max(s.has_ref_audio ? double(s.ref_audio_t) : 0.0, s.has_guide ? time_span(s.guide_t) : 0.0);
+      ref_cursor + std::max(s.has_ref_audio ? double(ref_audio_total(s.ref_audio_ts)) : 0.0,
+                            s.has_guide ? time_span(s.guide_t) : 0.0);
   if (s.audio_t > 0) seq.audio(Kind::audio, s.audio_t, target_cursor, s.target.col_at.front(), s.target.col_at.back());
   seq.video(Kind::video, s.video_t, s.target, target_cursor);
 
@@ -396,6 +421,8 @@ model::Request pack(const Encoded& e, const h3_inputs& inputs, const PackSetting
   const AudioMode eff_audio = (g.audio_t <= 0) ? AudioMode::none : settings.audio_mode;
   const bool has_ref_audio = eff_audio != AudioMode::none && g.reference_t > 0;
   const std::uint64_t seed = inputs.seed;
+  std::vector<int> ref_audio_ts;
+  if (has_ref_audio) ref_audio_ts = g.audio_ref_t.empty() ? std::vector<int>{g.reference_t} : g.audio_ref_t;
 
   std::vector<float> guide_rows;
   if (has_guide) {
@@ -412,7 +439,7 @@ model::Request pack(const Encoded& e, const h3_inputs& inputs, const PackSetting
       .video_t = g.video_t,
       .audio_t = g.audio_t,
       .has_ref_audio = has_ref_audio,
-      .ref_audio_t = g.reference_t,
+      .ref_audio_ts = ref_audio_ts,
       .has_guide = has_guide,
       .guide = guide,
       .guide_t = e.guide.t,
@@ -428,7 +455,7 @@ model::Request pack(const Encoded& e, const h3_inputs& inputs, const PackSetting
   r.layout = std::move(packed.layout);
   r.cond_video = std::move(packed.cond_video);
   if (has_ref_audio) {
-    r.cond_audio = audio_rows(e.sound.reference, e.sound.reference_t);
+    r.cond_audio = audio_rows(concat_refs(e.sound), e.sound.reference_t);
     augment(r.cond_audio, settings.audio_aug, seed, cond_audio_stream);
   }
   init_request_noise(r, e, g, eff_audio, inputs, settings, /*allow_cfg=*/true);
@@ -702,6 +729,8 @@ WindowPackContext pack_windows(const Encoded& e, const h3_inputs& inputs, const 
   const PcrgGuideMasks pcrg = has_guide ? split_pcrg_guide(e.guide, guide) : PcrgGuideMasks{};
   const AudioMode eff_audio = (g.audio_t <= 0) ? AudioMode::none : settings.audio_mode;
   const bool has_ref_audio = eff_audio != AudioMode::none && g.reference_t > 0;
+  if (has_ref_audio && g.audio_ref_t.size() > 1 && plan.is_windowed())
+    fail("pack_windows: multi-voice renders (more than one <Audio N>) are single-pass in this build; render without --window-frames");
   const std::uint64_t seed = inputs.seed;
 
   // Pre-augment the full guide, sheets, and reference audio once so adjacent windows see bit-identical
@@ -714,7 +743,7 @@ WindowPackContext pack_windows(const Encoded& e, const h3_inputs& inputs, const 
   const std::vector<std::vector<float>> sheet_rows_list = build_sheet_rows(sheets, settings.visual_aug, seed);
   std::vector<float> full_ref_audio_rows;
   if (has_ref_audio) {
-    full_ref_audio_rows = audio_rows(e.sound.reference, e.sound.reference_t);
+    full_ref_audio_rows = audio_rows(concat_refs(e.sound), e.sound.reference_t);
     augment(full_ref_audio_rows, settings.audio_aug, seed, cond_audio_stream);
   }
 
@@ -766,7 +795,7 @@ WindowPackContext pack_windows(const Encoded& e, const h3_inputs& inputs, const 
         .video_t = win.video_len,
         .audio_t = win.audio_len,
         .has_ref_audio = has_ref_audio,
-        .ref_audio_t = win.ref_audio_len,
+        .ref_audio_ts = {win.ref_audio_len},
         .has_guide = has_guide,
         .guide = guide,
         .guide_t = g_len,

@@ -74,7 +74,13 @@ engine::Encoders stand_ins(Counts& counts) {
   e.sound = [&](const h3_inputs& in, const engine::Geometry& g) {
     ++counts.sound;
     const std::uint64_t h = hash_of(in.audio, std::size_t(g.sound_cut) * 2 * sizeof(float));
-    return engine::Sound{values(std::size_t(64) * g.reference_t, h), values(std::size_t(64) * g.audio_t, h + 1), g.reference_t, g.audio_t};
+    engine::Sound out;
+    out.references.push_back(values(std::size_t(64) * g.reference_t, h));
+    out.ref_t.push_back(g.reference_t);
+    out.target = values(std::size_t(64) * g.audio_t, h + 1);
+    out.target_t = g.audio_t;
+    out.reference_t = g.reference_t;
+    return out;
   };
   e.prompt = [&](const h3_inputs& in, const engine::Geometry& g) {
     ++counts.prompt;

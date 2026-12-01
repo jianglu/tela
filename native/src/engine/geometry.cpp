@@ -134,6 +134,23 @@ Geometry geometry(const h3_inputs& in, const PackSettings& settings) {
     if (in.audio_rate <= 0 || in.audio_channels < 1 || in.audio_channels > 2) refuse("the sound needs a sample rate and one or two channels");
     g.sound_cut = int(std::min<double>(in.audio_samples, std::nearbyint(g.frames / fps * in.audio_rate)));
     g.sound_samples = int((std::int64_t(g.sound_cut) * audio_vae_rate + in.audio_rate - 1) / in.audio_rate);
+  }
+  // Voice refs (<Audio 1..N>) take over the ref_audio region as discrete per-voice spans; without them the
+  // soundtrack keeps its single centre-cropped reference region, as before.
+  if (in.audio_ref_count > 0) {
+    if (!in.audio_ref_samples || !in.audio_ref_counts || !in.audio_ref_rates)
+      refuse("audio_ref_count > 0 needs the samples, counts and rates arrays");
+    for (int i = 0; i < in.audio_ref_count; ++i) {
+      const int count = in.audio_ref_counts[i], rate = in.audio_ref_rates[i];
+      if (count <= 0 || rate <= 0) refuse("audio ref " + std::to_string(i + 1) + " needs samples and a rate");
+      if (!in.audio_ref_samples[i]) refuse("audio ref " + std::to_string(i + 1) + " has NULL samples");
+      const int samples32k = int((std::int64_t(count) * audio_vae_rate + rate - 1) / rate);
+      const int rt = samples32k / samples_per_step;
+      if (rt <= 0) refuse("audio ref " + std::to_string(i + 1) + " is shorter than one audio step (0.025 s)");
+      g.audio_ref_t.push_back(rt);
+      g.reference_t += rt;
+    }
+  } else if (g.sound_samples > 0) {
     g.reference_t = g.sound_samples / samples_per_step;
     g.reference_offset = g.sound_samples % samples_per_step / 2;
   }

@@ -481,6 +481,7 @@ void encode_and_pack(h3_engine& e, RenderState& s, h3_outputs& out) {
     s.eff_pack.audio_mode = AudioMode::none;
     s.eff.audio = nullptr, s.eff.audio_samples = 0, s.eff.audio_rate = 0, s.eff.audio_channels = 0;
   }
+  if (s.eff_pack.audio_mode == AudioMode::none) s.eff.audio_ref_count = 0;
   if (s.relay.fn) {
     s.relay.base.frames = s.geometry.frames, s.relay.base.width = s.geometry.width, s.relay.base.height = s.geometry.height;
     s.relay.base.video_t = s.geometry.video_t, s.relay.base.video_h = s.geometry.height / 16, s.relay.base.video_w = s.geometry.width / 16;
