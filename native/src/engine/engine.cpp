@@ -551,12 +551,14 @@ void encode_and_pack(h3_engine& e, RenderState& s, h3_outputs& out) {
   } else {
     const bool use_pin = (e.options.window_blend == WindowBlend::pin) ||
                          (e.options.window_blend == WindowBlend::auto_ && !has_guide);
+    const bool use_anchor = e.options.window_blend == WindowBlend::anchor;
+    const bool chain_windows = use_pin || use_anchor;
     log("context_window",
         std::format("mode={} total_t={} ({}f) W={} ({}f) S={} O={} windows={} rope={} blend={}",
                     s.wplan.auto_windowed ? "auto" : "explicit", s.geometry.video_t, s.geometry.frames,
                     s.wplan.window_t, window_pixel_frames(s.wplan.window_t), s.wplan.stride_t, s.wplan.overlap_t,
                     s.wplan.windows.size(), e.options.is_window_rope_global ? "global" : "local",
-                    use_pin ? "pin" : "average"));
+                    chain_windows ? (use_pin ? "pin" : std::string("anchor(") + std::to_string(e.options.window_anchor_frames) + "f)") : "average"));
     if (s.wplan.auto_windowed) {
       const double need_gb = double(s.wplan.est_single_pass_bytes) / double(std::size_t(1) << 30);
       const double bud_gb = double(eff_budget) / double(std::size_t(1) << 30);
@@ -564,7 +566,7 @@ void encode_and_pack(h3_engine& e, RenderState& s, h3_outputs& out) {
       std::fprintf(stderr,
                    "tela: context windowing enabled (single-pass needs ~%.1f GiB > %.1f GiB VRAM budget; %zu windows of %df, blend=%s).%s%s\n",
                    need_gb, bud_gb, s.wplan.windows.size(), window_pixel_frames(s.wplan.window_t),
-                   use_pin ? "pin" : "average",
+                   chain_windows ? (use_pin ? "pin" : "anchor") : "average",
                    has_guide ? "" : " Tip: use `(at X.X s)` anchors or `||` delimiters so each window gets its own beat.",
                    is_int4 ? " Lower --size/--frames or raise --vram-budget for single-pass."
                            : " Consider --quant dit=w4a8 with an INT4/W4A4 checkpoint (~11.8 GB) or lower --size/--frames for single-pass.");
@@ -596,11 +598,17 @@ void encode_and_pack(h3_engine& e, RenderState& s, h3_outputs& out) {
     for (std::size_t wi = 0; wi < s.wplan.windows.size(); ++wi) {
       const auto& w = s.wplan.windows[wi];
       int pin_v = 0, pin_a = 0;
-      if (use_pin && wi > 0) {
+      if (chain_windows && wi > 0) {
         const auto& prev = s.wplan.windows[wi - 1];
-        pin_v = std::clamp(prev.video_begin + prev.video_len - w.video_begin, 0, w.video_len - 1);
-        if (w.audio_len > 0)
-          pin_a = std::clamp(prev.audio_begin + prev.audio_len - w.audio_begin, 0, w.audio_len - 1);
+        const int overlap_v = std::clamp(prev.video_begin + prev.video_len - w.video_begin, 0, w.video_len - 1);
+        pin_v = use_pin ? overlap_v
+                        : std::clamp(e.options.window_anchor_frames, 1, overlap_v);
+        if (w.audio_len > 0) {
+          const int overlap_a = std::clamp(prev.audio_begin + prev.audio_len - w.audio_begin, 0, w.audio_len - 1);
+          pin_a = use_pin ? overlap_a
+                          : std::clamp(int(std::nearbyint(double(e.options.window_anchor_frames) / 24.0 * 40.0)),
+                                       1, overlap_a);
+        }
       }
       s.ctx_windows.push_back({std::move(s.wpacked.windows[wi].layout), std::move(s.wpacked.windows[wi].cond_video),
                                std::move(s.wpacked.windows[wi].cond_audio), w.video_begin, w.video_len,

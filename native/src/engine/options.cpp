@@ -295,6 +295,10 @@ void apply(Options& options, std::string_view key, std::string_view value, Parse
     options.vram_budget = parse_vram_budget(key, value);
   } else if (key == "window_frames" || key == "window-frames") {
     options.window_frames = parse_nonneg_int(key, value);
+  } else if (key == "window_anchor_frames" || key == "window-anchor-frames") {
+    options.window_anchor_frames = parse_nonneg_int(key, value);
+    if (options.window_anchor_frames < 1 || options.window_anchor_frames > 39)
+      fail(key, value, "wanted 1..39");
   } else if (key == "window_overlap" || key == "window-overlap") {
     options.window_overlap = parse_nonneg_int(key, value);
   } else if (key == "window_rope" || key == "window-rope") {
@@ -307,7 +311,8 @@ void apply(Options& options, std::string_view key, std::string_view value, Parse
     if (mode == "auto") options.window_blend = WindowBlend::auto_;
     else if (mode == "average") options.window_blend = WindowBlend::average;
     else if (mode == "pin") options.window_blend = WindowBlend::pin;
-    else fail(key, value, "wanted auto, average, or pin");
+    else if (mode == "anchor") options.window_blend = WindowBlend::anchor;
+    else fail(key, value, "wanted auto, average, pin, or anchor");
   } else if (key == "preview") {
     const std::string mode = lower(value);
     if (mode == "auto") options.preview = PreviewMode::auto_;

@@ -21,7 +21,7 @@ inline constexpr std::string_view ostris_image_vae_file = "ostris_h3_image_vae_f
 inline constexpr std::string_view minimax_image_vae_file = "minimax_h3_image_vae_fp16.safetensors";
 
 enum class PreviewMode : std::uint8_t { auto_, on, off };
-enum class WindowBlend : std::uint8_t { auto_, average, pin };
+enum class WindowBlend : std::uint8_t { auto_, average, pin, anchor };
 
 struct Options {
   std::filesystem::path checkpoint;  // required (or auto-discovered via default preset / models dir)
@@ -44,7 +44,8 @@ struct Options {
   int window_frames = 0;             // 0 = auto (full seq if fits, else MultiDiffusion window); explicit 17k+5 frame window
   int window_overlap = 0;            // 0 = auto (12 latent tokens = 39 frames); explicit overlap frames
   bool is_window_rope_global = false;// false = window-local relative RoPE (0..W-1); true = global temporal RoPE
-  WindowBlend window_blend = WindowBlend::auto_;  // auto (pin for T2V/I2V, average for --guide V2V), average, or pin
+  WindowBlend window_blend = WindowBlend::auto_;  // auto (pin for T2V/I2V, average for --guide V2V), average, pin, or anchor
+  int window_anchor_frames = 3;      // anchor mode: frozen prev-output frames carried into the next window (1..39)
   PreviewMode preview = PreviewMode::auto_;  // CLI live terminal preview HUD: auto (TTY), on, or off
   float cfg_scale = 0.0f;            // default CFG scale (<= 1.0 disables CFG)
   std::string prompt_neg;            // default negative prompt for CFG
