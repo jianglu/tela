@@ -320,6 +320,10 @@ bool apply_memory_option(Options& options, std::string_view key, std::string_vie
     options.has_explicit_vram_budget = true;
   } else if (key == "window-frames") {
     options.window_frames = parse_nonneg_int(key, value);
+  } else if (key == "window-anchor-frames") {
+    options.window_anchor_frames = parse_nonneg_int(key, value);
+    if (options.window_anchor_frames < 1 || options.window_anchor_frames > 39)
+      fail(key, value, "wanted 1..39");
   } else if (key == "window-overlap") {
     options.window_overlap = parse_nonneg_int(key, value);
   } else if (key == "window-rope") {

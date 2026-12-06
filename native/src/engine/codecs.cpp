@@ -543,7 +543,10 @@ Prompt Codecs::encode_prompt(const h3_inputs& in, const Geometry& g, Arena& aren
 
   text_encoder::Clip clip;
   clip.prompt = in.prompt;
-  clip.has_soundtrack = (in.audio != nullptr && g.sound_cut > 0);
+  clip.has_soundtrack = (in.audio != nullptr && g.sound_cut > 0 && in.audio_ref_count == 0);
+  if (in.audio_ref_count > 0)
+    for (int i = 1; i <= in.audio_ref_count && i <= 3; ++i)
+      clip.prefix_segments.push_back("<Audio " + std::to_string(i) + ">: ");
   clip.capture_saliency = capture_saliency;
   if (sampled_count > 0) {
     const std::size_t fit_frame_bytes = std::size_t(g.guide_height) * g.guide_width * 3;

@@ -184,6 +184,7 @@ std::pair<std::uint64_t, std::uint64_t> query_vram_mb(int device) {
 struct ParsedRefs {
   std::vector<SheetRef> sheets;
   fs::path guide, audio;
+  std::vector<fs::path> audio_refs;  // discrete voice refs (<Audio 1..3>)
   std::vector<std::string> extra_options;
 };
 
@@ -196,8 +197,9 @@ ParsedRefs parse_refs(const std::vector<std::string>& refs) {
       if (!out.guide.empty()) throw std::runtime_error("request accepts at most one guide video");
       out.guide = ref.path;
       if (!ref.guide_mp_text.empty()) out.extra_options.push_back("guide_megapixels=" + ref.guide_mp_text);
-    } else out.audio = ref.path;
+    } else out.audio_refs.push_back(ref.path);
   }
+  if (out.audio_refs.size() > 3) throw std::runtime_error("at most 3 voice refs (<Audio 1..3>)");
   return out;
 }
 
@@ -271,10 +273,13 @@ RenderResult execute_render(ServerState& st, const RenderJob& job, const Progres
   const int max_clip_frames = frames > 0 ? engine::round_up_frames(frames) : 0;
   const engine::Clip clip = refs.guide.empty() ? engine::Clip{} : engine::read_clip(refs.guide, max_clip_frames);
   const engine::Pcm sound = refs.audio.empty() ? engine::Pcm{} : engine::read_pcm(refs.audio);
+  std::vector<engine::Pcm> audio_ref_pcms;
+  audio_ref_pcms.reserve(refs.audio_refs.size());
+  for (const fs::path& a : refs.audio_refs) audio_ref_pcms.push_back(engine::read_pcm(a));
   const double io_in_ms = since_ms(io_in_t0);
 
   const h3_inputs inputs = build_inputs(clip, sheet_views, job.prompt, !refs.audio.empty(), sound,
-                                        width, height, frames, job.seed, job.prompt_neg, job.cfg);
+                                        width, height, frames, job.seed, job.prompt_neg, job.cfg, audio_ref_pcms);
 
   OwnedOutput owned;
   double dit_ms = 0;

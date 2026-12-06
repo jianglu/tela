@@ -784,10 +784,18 @@ void pack_dit_request(h3_engine& e, RenderState& s, Codecs& codecs, const Condit
   const bool allow_audio = e.model.weights.has_audio && s.eff_pack.audio_mode != AudioMode::none && s.geometry.frames > 1;
   std::optional<Encoded> augmented;
   const Encoded* src_encoded = &cond.source();
-  if (s.has_canvas || !e.options.refmods.empty()) {
+  if (s.has_canvas || !e.options.refmods.empty() || s.eff.audio_ref_count > 0) {
     augmented = cond.source();
     if (s.has_canvas) augmented->canvas = s.encoded_canvas;
     if (!e.options.refmods.empty()) augmented->refmods = load_refmod_blocks(e.options.refmods, allow_audio);
+    // Discrete voice refs (<Audio 1..N>): each wav becomes its own ref_audio segment, in reference order.
+    for (int i = 0; i < s.eff.audio_ref_count && i < 3; ++i) {
+      auto [latent, steps] = codecs.encode_audio_ref(s.eff.audio_ref_samples[i], s.eff.audio_ref_counts[i], 2,
+                                                     s.eff.audio_ref_rates[i], e.model.arena, e.stream);
+      augmented->refmods.push_back(RefModBlock{refmod::Kind::audio, steps, 0, 0, std::move(latent)});
+    }
+    if (s.eff.audio_ref_count > 0)
+      log("voice_refs", std::format("count={}", std::min(s.eff.audio_ref_count, 3)));
     src_encoded = &*augmented;
   }
   if (!s.wplan.is_windowed()) {
@@ -803,12 +811,16 @@ void pack_dit_request(h3_engine& e, RenderState& s, Codecs& codecs, const Condit
 
   const bool use_pin = (e.options.window_blend == WindowBlend::pin) ||
                        (e.options.window_blend == WindowBlend::auto_ && !cond.has_guide);
+  const bool use_anchor = e.options.window_blend == WindowBlend::anchor;
+  const bool chain_windows = use_pin || use_anchor;
   log("context_window",
       std::format("mode={} total_t={} ({}f) W={} ({}f) S={} O={} windows={} rope={} blend={}",
                   s.wplan.auto_windowed ? "auto" : "explicit", s.geometry.video_t, s.geometry.frames,
                   s.wplan.window_t, window_pixel_frames(s.wplan.window_t), s.wplan.stride_t, s.wplan.overlap_t,
                   s.wplan.windows.size(), e.options.is_window_rope_global ? "global" : "local",
-                  use_pin ? "pin" : "average"));
+                  chain_windows ? (use_pin ? "pin" : std::string("anchor(") + std::to_string(e.options.window_anchor_frames) + "f)") : "average"));
+  if (s.wplan.is_windowed() && s.eff.audio_ref_count > 1)
+    throw std::runtime_error("multi-voice renders (more than one <Audio N>) are single-pass in this build; render without windows");
   if (s.wplan.auto_windowed) {
     const double need_gb = double(s.wplan.est_single_pass_bytes) / double(std::size_t(1) << 30);
     const double bud_gb = double(eff_budget_bytes) / double(std::size_t(1) << 30);
@@ -817,7 +829,7 @@ void pack_dit_request(h3_engine& e, RenderState& s, Codecs& codecs, const Condit
     std::fprintf(stderr,
                  "tela: context windowing enabled (single-pass needs ~%.1f GiB > %.1f GiB VRAM budget; %zu windows of %df, blend=%s).%s%s\n",
                  need_gb, bud_gb, s.wplan.windows.size(), window_pixel_frames(s.wplan.window_t),
-                 use_pin ? "pin" : "average",
+                 chain_windows ? (use_pin ? "pin" : "anchor") : "average",
                  cond.has_guide ? "" : " Tip: separate per-window prompt beats with `||` (or `|`) so each window gets its own prompt.",
                  is_int4 ? " Lower --size/--frames or raise --vram-budget for single-pass."
                          : " Consider --quant dit=w4a8 with an INT4/W4A4 checkpoint (~11.8 GB) or lower --size/--frames for single-pass.");
@@ -830,11 +842,16 @@ void pack_dit_request(h3_engine& e, RenderState& s, Codecs& codecs, const Condit
   for (std::size_t wi = 0; wi < s.wplan.windows.size(); ++wi) {
     const auto& w = s.wplan.windows[wi];
     int pin_v = 0, pin_a = 0;
-    if (use_pin && wi > 0) {
+    if (chain_windows && wi > 0) {
       const auto& prev = s.wplan.windows[wi - 1];
-      pin_v = std::clamp(prev.video_begin + prev.video_len - w.video_begin, 0, w.video_len - 1);
-      if (w.audio_len > 0)
-        pin_a = std::clamp(prev.audio_begin + prev.audio_len - w.audio_begin, 0, w.audio_len - 1);
+      const int overlap_v = std::clamp(prev.video_begin + prev.video_len - w.video_begin, 0, w.video_len - 1);
+      pin_v = use_pin ? overlap_v : std::clamp(e.options.window_anchor_frames, 1, overlap_v);
+      if (w.audio_len > 0) {
+        const int overlap_a = std::clamp(prev.audio_begin + prev.audio_len - w.audio_begin, 0, w.audio_len - 1);
+        pin_a = use_pin ? overlap_a
+                        : std::clamp(int(std::nearbyint(double(e.options.window_anchor_frames) / 24.0 * 40.0)),
+                                     1, overlap_a);
+      }
     }
     s.ctx_windows.push_back({std::move(s.wpacked.windows[wi].layout), std::move(s.wpacked.windows[wi].cond_video),
                              std::move(s.wpacked.windows[wi].cond_audio), w.video_begin, w.video_len,
@@ -1145,7 +1162,7 @@ void render(h3_engine& e, const h3_inputs& in, h3_outputs& out) {
   if (!s.eff.prompt_neg && !e.options.prompt_neg.empty()) s.eff.prompt_neg = e.options.prompt_neg.c_str();
   if (s.eff_pack.audio_mode == AudioMode::forced && !s.eff.audio && !e.options.has_explicit_audio_mode && !s.eff_pack.is_remake)
     s.eff_pack.audio_mode = AudioMode::generate;
-  if (s.eff_pack.audio_mode == AudioMode::none) s.eff.audio = nullptr, s.eff.audio_samples = s.eff.audio_rate = s.eff.audio_channels = 0;
+  if (s.eff_pack.audio_mode == AudioMode::none) s.eff.audio = nullptr, s.eff.audio_samples = s.eff.audio_rate = s.eff.audio_channels = 0, s.eff.audio_ref_count = 0;
 
   if (e.progress_fn) {
     s.relay.fn = e.progress_fn, s.relay.ctx = e.progress_ctx;

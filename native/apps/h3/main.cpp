@@ -30,6 +30,7 @@ struct Cli {
   std::vector<fs::path> guides;
   std::vector<cli::SheetRef> sheets;
   std::vector<std::string> refmods;
+  std::vector<fs::path> audio_refs;  // discrete voice refs (<Audio 1..3>), one --ref per voice
   fs::path first_frame, last_frame, canvas, audio, output;
   std::string prompt, prompt_neg, request, name, shots;
   bool has_prompt = false, has_name = false;
@@ -178,7 +179,8 @@ Cli parse_render(const std::vector<std::string>& args) {
       else if (ref.kind == cli::RefKind::video) {
         cli.guides.push_back(ref.path);
         if (!ref.guide_mp_text.empty()) cli.options.push_back("guide-megapixels=" + ref.guide_mp_text);
-      } else cli.audio = ref.path;
+      } else cli.audio_refs.push_back(ref.path);
+      if (cli.audio_refs.size() > 3) usage("at most 3 voice refs (<Audio 1..3>)");
     } else if (key == "refmod") {
       const std::string val = cur.need(key, eq);
       const std::string low = cli::ascii_lower(val);
@@ -253,6 +255,13 @@ Cli parse_render(const std::vector<std::string>& args) {
     const std::string eff_name = cli.has_name ? cli.name : cli::output_name::default_template();
     cli::output_name::validate_output_spec(cli.output, eff_name);
     resolve_video_encode(cli.video_encode, has_crf);
+  }
+
+  // Voice refs (<Audio 1..N>) generate their own dialogue; default to --audio generate unless a mode was given.
+  if (!cli.audio_refs.empty()) {
+    bool has_explicit_mode = false;
+    for (const std::string& o : cli.options) if (o.starts_with("audio=")) has_explicit_mode = true;
+    if (!has_explicit_mode) cli.options.push_back("audio=generate");
   }
   return cli;
 }
@@ -529,6 +538,7 @@ void render_clips(const Cli& cli) {
     throw std::runtime_error("--first-frame/--last-frame cannot be combined with --ref images or video");
   if (!cli.canvas.empty() && !fs::exists(cli.canvas)) throw std::runtime_error("no such canvas " + cli.canvas.string());
   if (!cli.audio.empty() && !fs::exists(cli.audio)) throw std::runtime_error("no such audio " + cli.audio.string());
+  for (const fs::path& a : cli.audio_refs) if (!fs::exists(a)) throw std::runtime_error("no such voice ref " + a.string());
   const std::size_t run_count = std::max<std::size_t>(1, cli.guides.size());
   const bool is_batch = cli.guides.size() > 1;
   const std::string eff_name = cli.has_name ? cli.name : cli::output_name::default_template();
@@ -561,12 +571,14 @@ void render_clips(const Cli& cli) {
 
   const int max_clip_frames = cli.frames <= 0 ? 0 : engine::round_up_frames(cli.frames);
 
-  struct InitialMedia { std::vector<engine::Picture> sheets; engine::Pcm sound; engine::Clip first_clip; };
+  struct InitialMedia { std::vector<engine::Picture> sheets; engine::Pcm sound; engine::Clip first_clip;
+                        std::vector<engine::Pcm> audio_refs; };
   auto init_fut = std::async(std::launch::async, [&] {
     InitialMedia m;
     m.sheets.reserve(cli.sheets.size());
     for (const cli::SheetRef& s : cli.sheets) m.sheets.push_back(engine::read_picture(s.path));
     if (!cli.audio.empty()) m.sound = engine::read_pcm(cli.audio);
+    for (const fs::path& a : cli.audio_refs) m.audio_refs.push_back(engine::read_pcm(a));
     if (!cli.guides.empty()) m.first_clip = engine::read_clip(cli.guides[0], max_clip_frames);
     return m;
   });
@@ -602,7 +614,8 @@ void render_clips(const Cli& cli) {
       const cli::output_name::Fields pre_fields = make_fields(i, meta, cli.width, cli.height, eff_frames);
       const std::string hud_name = cli::output_name::preview(out_spec, pre_fields).filename().string();
       const h3_inputs inputs = cli::build_inputs(clip, sheet_views, cli.prompt, !cli.audio.empty(), init.sound,
-                                                 cli.width, cli.height, eff_frames, cli.seed, cli.prompt_neg, cli.cfg);
+                                                 cli.width, cli.height, eff_frames, cli.seed, cli.prompt_neg, cli.cfg,
+                                                 init.audio_refs);
       bool had_preview = false;
       const h3_outputs out = render_with_hud(engine, inputs, hud_name, detach, had_preview, &out_spec, &pre_fields);
       flush_write();
