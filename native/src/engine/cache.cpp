@@ -93,9 +93,9 @@ std::array<Cache::Digest, Cache::piece_count> Cache::compute_piece_digests(
   const std::uint8_t has_soundtrack = (!g.is_remake && in.audio != nullptr && g.sound_cut > 0) ? 1 : 0;
   Sha256 pr;
   pr.update_len_str(identity_).update_val(is_remake).update_len_str(in.prompt).update_val(has_soundtrack)
-    .update_val(g.audio_ref_count);
+    .update_val(in.audio_ref_count);
   for (int i = 0; i < in.audio_ref_count && i < 3; ++i) {
-    pr.update_val(g.audio_ref_t.empty() ? 0 : g.audio_ref_t[i]).update_val(in.audio_ref_counts[i]).update_val(in.audio_ref_rates[i]);
+    pr.update_val(in.audio_ref_counts[i]).update_val(in.audio_ref_rates[i]);
     pr.update_len_str(std::string_view(reinterpret_cast<const char*>(in.audio_ref_samples[i]),
                                        std::size_t(in.audio_ref_counts[i]) * 2 * sizeof(float)));
   }

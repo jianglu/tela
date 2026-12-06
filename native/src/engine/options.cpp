@@ -336,6 +336,7 @@ bool apply_memory_option(Options& options, std::string_view key, std::string_vie
     if (mode == "auto") options.window_blend = WindowBlend::auto_;
     else if (mode == "average") options.window_blend = WindowBlend::average;
     else if (mode == "pin") options.window_blend = WindowBlend::pin;
+    else if (mode == "anchor") options.window_blend = WindowBlend::anchor;
     else fail(key, value, "wanted auto, average, or pin");
   } else if (key == "preview") {
     const std::string mode = ascii_lower(value);
