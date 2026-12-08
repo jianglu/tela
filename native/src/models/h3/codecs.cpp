@@ -435,6 +435,12 @@ struct Codecs::Impl {
 };
 
 bool Codecs::should_overlap_encode() const {
+  // Disabled unconditionally: with a resident text encoder (serve warm-engine
+  // path) the async video-encode overlap races DiT sampling and corrupts the
+  // rendered frames (translucent film / ghosting; deterministic on serve,
+  // clean on the identical CLI render — 2026-12-09 bisect, v8-v16 vs v14).
+  // Cost of serializing encode: ~+4.3 s per job.
+  return false;
   if (gpu::is_paced()) return false;
   if (!impl_->has_resident_text()) return false;
   const std::size_t budget = impl_->vram_budget.load(std::memory_order_acquire);
