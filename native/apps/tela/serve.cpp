@@ -266,6 +266,8 @@ RenderResult execute_render(ServerState& st, const RenderJob& job, const Progres
   engine::VideoEncodeOptions encode = st.video_encode;
   if (job.crf) encode.crf = *job.crf;
   if (job.pix_fmt) encode.pix_fmt = *job.pix_fmt;
+  if (job.gamma) encode.gamma = *job.gamma;
+  if (job.saturation) encode.saturation = *job.saturation;
   try {
     engine::validate_video_encode(encode);
     for (const std::string& spec : job.refs) refs.add(spec);

@@ -80,6 +80,16 @@ inline bool parse_video_encode_flag(std::string_view key, const std::optional<st
                                     engine::VideoEncodeOptions& opt, bool& has_crf) {
   if (key == "crf") { opt.crf = parse_flag_int<int>(key, cur.need(key, eq)); has_crf = true; return true; }
   if (key == "pix-fmt") { opt.pix_fmt = ascii_lower(cur.need(key, eq)); return true; }
+  if (key == "gamma") {
+    opt.gamma = parse_flag_float(key, cur.need(key, eq));
+    if (opt.gamma < 0.1f || opt.gamma > 10.0f) usage("--gamma must be in 0.1..10 (1 = unchanged)");
+    return true;
+  }
+  if (key == "saturation") {
+    opt.saturation = parse_flag_float(key, cur.need(key, eq));
+    if (opt.saturation < 0.0f || opt.saturation > 10.0f) usage("--saturation must be in 0..10 (1 = unchanged)");
+    return true;
+  }
   return false;
 }
 

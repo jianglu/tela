@@ -587,6 +587,10 @@ void validate_video_encode(const VideoEncodeOptions& opt) {
     fail("crf must be in 0..51 (0 = lossless), got " + std::to_string(opt.crf));
   if (opt.pix_fmt != "yuv420p" && opt.pix_fmt != "yuv444p")
     fail("pix-fmt must be yuv420p or yuv444p, got '" + opt.pix_fmt + "'");
+  if (!std::isfinite(opt.gamma) || opt.gamma < 0.1f || opt.gamma > 10.0f)
+    fail("gamma must be in 0.1..10 (1 = unchanged), got " + std::to_string(opt.gamma));
+  if (!std::isfinite(opt.saturation) || opt.saturation < 0.0f || opt.saturation > 10.0f)
+    fail("saturation must be in 0..10 (1 = unchanged), got " + std::to_string(opt.saturation));
 }
 
 int default_video_crf() {
@@ -598,6 +602,40 @@ int default_video_crf() {
     fail("TELA_CRF must be an integer in 0..51, got '" + env + "'");
   return crf;
 }
+
+namespace {
+
+bool color_adjust_active(const VideoEncodeOptions& opt) {
+  return opt.gamma != 1.0f || opt.saturation != 1.0f;
+}
+
+// gamma first (per-channel LUT on the 0..255 curve v' = 255*(v/255)^(1/gamma)),
+// then saturation (Rec.601 luma mix v' = luma + (v - luma) * saturation).
+std::vector<std::uint8_t> apply_color_adjust(const std::uint8_t* rgb, std::size_t bytes,
+                                             const VideoEncodeOptions& opt) {
+  std::array<std::uint8_t, 256> lut{};
+  const double inv_gamma = 1.0 / double(opt.gamma);
+  for (int i = 0; i < 256; ++i)
+    lut[std::size_t(i)] = std::uint8_t(std::lround(255.0 * std::pow(double(i) / 255.0, inv_gamma)));
+  std::vector<std::uint8_t> out(bytes);
+  if (opt.saturation == 1.0f) {
+    for (std::size_t i = 0; i < bytes; ++i) out[i] = lut[rgb[i]];
+    return out;
+  }
+  const float sat = opt.saturation;
+  for (std::size_t i = 0; i + 2 < bytes; i += 3) {
+    const float r = float(lut[rgb[i]]), g = float(lut[rgb[i + 1]]), b = float(lut[rgb[i + 2]]);
+    const float luma = 0.299f * r + 0.587f * g + 0.114f * b;
+    const auto mix = [&](float c) {
+      const float v = luma + (c - luma) * sat;
+      return std::uint8_t(std::min(255.0f, std::max(0.0f, v + 0.5f)));
+    };
+    out[i] = mix(r), out[i + 1] = mix(g), out[i + 2] = mix(b);
+  }
+  return out;
+}
+
+}  // namespace
 
 void write_clip(const h3_outputs& out, const fs::path& mp4, const VideoEncodeOptions& encode, double fps) {
   validate_video_encode(encode);
@@ -623,8 +661,14 @@ void write_clip(const h3_outputs& out, const fs::path& mp4, const VideoEncodeOpt
   }
   args.insert(args.end(), {"-c:v", "libx264", "-crf", std::to_string(encode.crf), "-pix_fmt", encode.pix_fmt, "-movflags", "+faststart", mp4.string()});
 
+  const std::uint8_t* frames = out.frames;
+  std::vector<std::uint8_t> adjusted;
+  if (color_adjust_active(encode)) {
+    adjusted = apply_color_adjust(out.frames, std::size_t(out.frame_count) * out.width * out.height * 3, encode);
+    frames = adjusted.data();
+  }
   try {
-    const int rc = os::run_subprocess_stdin(args, out.frames, std::size_t(out.frame_count) * out.width * out.height * 3);
+    const int rc = os::run_subprocess_stdin(args, frames, std::size_t(out.frame_count) * out.width * out.height * 3);
     if (rc != 0) fail("ffmpeg failed (status " + std::to_string(rc) + ")");
   } catch (...) {
     if (is_sound) fs::remove(sound);
@@ -633,12 +677,19 @@ void write_clip(const h3_outputs& out, const fs::path& mp4, const VideoEncodeOpt
   if (is_sound) fs::remove(sound);
 }
 
-void write_image(const h3_outputs& out, const fs::path& image) {
+void write_image(const h3_outputs& out, const fs::path& image, const VideoEncodeOptions& encode) {
   if (!out.frames || out.frame_count < 1 || out.width <= 0 || out.height <= 0)
     fail("no image frame to write");
+  validate_video_encode(encode);
+  const std::uint8_t* first = out.frames;
+  std::vector<std::uint8_t> adjusted;
+  if (color_adjust_active(encode)) {
+    adjusted = apply_color_adjust(out.frames, std::size_t(out.width) * out.height * 3, encode);
+    first = adjusted.data();
+  }
   const std::string ext = parse::ascii_lower(image.extension().string());
   if (ext == ".png") {
-    write_png_fast(out.frames, out.width, out.height, image);
+    write_png_fast(first, out.width, out.height, image);
     return;
   }
   Args args = {"ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
@@ -653,10 +704,12 @@ void write_image(const h3_outputs& out, const fs::path& image) {
   }
   args.push_back(image.string());
 
-  const int rc = os::run_subprocess_stdin(args, out.frames, std::size_t(out.width) * out.height * 3);
+  const int rc = os::run_subprocess_stdin(args, first, std::size_t(out.width) * out.height * 3);
   if (rc != 0) fail("ffmpeg failed (status " + std::to_string(rc) + ")");
 }
 
+// gamma/saturation are applied at write_clip/write_image time; concat inputs already carry
+// the look, so the color fields are validated but intentionally not re-applied here.
 void concat_clips(std::span<const fs::path> inputs, const fs::path& mp4, const VideoEncodeOptions& encode) {
   validate_video_encode(encode);
   if (inputs.empty()) fail("concat_clips: no input clips");

@@ -15,6 +15,8 @@ inline constexpr int k_default_video_crf = 16;
 struct VideoEncodeOptions {
   int crf = k_default_video_crf;
   std::string pix_fmt = "yuv420p";
+  float gamma = 1.0f;       // display gamma: v' = (v/255)^(1/gamma); >1 brightens, <1 darkens
+  float saturation = 1.0f;  // luma mix: v' = luma + (v - luma) * saturation; 0 = grayscale
 };
 
 struct Clip {
@@ -50,7 +52,8 @@ Pcm read_pcm(const std::filesystem::path& file);
 
 void write_clip(const h3_outputs& outputs, const std::filesystem::path& mp4,
                 const VideoEncodeOptions& encode = {}, double fps = 24.0);
-void write_image(const h3_outputs& outputs, const std::filesystem::path& image);
+void write_image(const h3_outputs& outputs, const std::filesystem::path& image,
+                 const VideoEncodeOptions& encode = {});
 void concat_clips(std::span<const std::filesystem::path> inputs, const std::filesystem::path& mp4,
                   const VideoEncodeOptions& encode = {});
 

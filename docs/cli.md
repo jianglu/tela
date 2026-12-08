@@ -652,7 +652,7 @@ curl -s -X DELETE "http://127.0.0.1:8765/v1/videos/$JOB_ID"
 curl -s -X POST http://127.0.0.1:8765/free
 ```
 
-`tela serve` accepts `--crf <0..51>` and `--pix-fmt <yuv420p|yuv444p>` as server-wide `.mp4` defaults (falling back to `$TELA_CRF` / `16` and `yuv420p`), overridable per request via JSON `"crf"` and `"pix_fmt"`. A thin zero-dependency ComfyUI custom node pack talking to `/v1/*` lives in [`comfyui/`](../comfyui/README.md).
+`tela serve` accepts `--crf <0..51>`, `--pix-fmt <yuv420p|yuv444p>`, `--gamma <0.1..10>`, and `--saturation <0..10>` as server-wide output defaults (falling back to `$TELA_CRF` / `16`, `yuv420p`, and neutral `1`/`1`), overridable per request via JSON `"crf"`, `"pix_fmt"`, `"gamma"`, and `"saturation"`. A thin zero-dependency ComfyUI custom node pack talking to `/v1/*` lives in [`comfyui/`](../comfyui/README.md).
 
 ---
 
@@ -723,6 +723,8 @@ curl -s -X POST http://127.0.0.1:8765/free
 | `--name <template>` | `$TELA_OUTPUT_NAME` | Filename template when `-o` is omitted or a directory (supports `%date:...%`, `%time:...%`, `%counter%`, `%prompt%`, `%guide%`, `%ref%`, `%seed%`, `%model%`, `%quant%`, `%w%`, `%h%`, `%frames%`, and `/` subfolders) |
 | `--crf <0..51>` | `16` (or `$TELA_CRF`) | H.264 `libx264` CRF quality for `.mp4` output; `0` = lossless |
 | `--pix-fmt <fmt>` | `yuv420p` | H.264 pixel format for `.mp4` output: `yuv420p` or `yuv444p` |
+| `--gamma <0.1..10>` | `1` | Display gamma applied to output frames (`v' = (v/255)^(1/gamma)`); `>1` brightens, `<1` darkens |
+| `--saturation <0..10>` | `1` | Color saturation applied after gamma (Rec.601 luma mix); `0` = grayscale |
 | `--size <WxH\|Xmp>` | `0.92mp`, or `16mp` for `MiniMax-H3-Image` | Output resolution such as `1280x704`, `1728x2368`, `2432x3328`, `0.92mp`, `16mp` |
 | `--width <px>`, `--height <px>` | from `--size` | Explicit width and height in pixels, multiples of 32 |
 | `--frames <N>` | auto: `1` for image ext, guide length for guided video, `73` otherwise | Frame count: `1` for stills, `17k+5` such as `73`, `124`, `209`, `243` for video |

@@ -87,6 +87,8 @@ struct RenderJob {
   std::uint64_t seed = 0;
   std::optional<int> crf;
   std::optional<std::string> pix_fmt;
+  std::optional<float> gamma;
+  std::optional<float> saturation;
 };
 
 struct RenderResult {
@@ -454,7 +456,7 @@ inline bool serves_preloaded_codecs(const std::vector<std::string>& engine_optio
 
 inline void write_output_media(const h3_outputs& outputs, const std::filesystem::path& path,
                                const engine::VideoEncodeOptions& encode = {}, double fps = 24.0) {
-  if (is_image_output_ext(path)) engine::write_image(outputs, path);
+  if (is_image_output_ext(path)) engine::write_image(outputs, path, encode);
   else engine::write_clip(outputs, path, encode, fps);
 }
 
@@ -1006,6 +1008,16 @@ struct JsonReader {
       throw BadRequest(std::string("'") + key + "' must be in [" + std::to_string(min_v) + ", " + std::to_string(max_v) + "]", key);
     return v->is_number_unsigned() ? static_cast<int>(v->get<std::uint64_t>()) : static_cast<int>(v->get<std::int64_t>());
   }
+  std::optional<float> opt_float(const char* key, float min_v, float max_v) const {
+    const auto* v = field(key);
+    if (!v) return std::nullopt;
+    if (!v->is_number()) throw BadRequest(std::string("'") + key + "' must be a number", key);
+    const float value = v->get<double>();
+    if (!std::isfinite(value) || value < min_v || value > max_v)
+      throw BadRequest(std::string("'") + key + "' must be in [" + std::to_string(min_v) + ", " +
+                           std::to_string(max_v) + "]", key);
+    return value;
+  }
   void read_str_array(const char* key, std::vector<std::string>& dst) const {
     const auto* v = field(key);
     if (!v) return;
@@ -1132,6 +1144,8 @@ inline void parse_media_fields(const JsonReader& r, RenderJob& job) {
   r.fwd_str("window_rope", "\"local\" or \"global\"", job.options);
   r.fwd_str("window_blend", "\"auto\", \"average\", \"pin[:carry]\", or \"warmup[:steps[:carry]]\"", job.options);
   if (auto v = r.opt_int("crf", 0, 51)) job.crf = *v;
+  if (auto v = r.opt_float("gamma", 0.1f, 10.0f)) job.gamma = *v;
+  if (auto v = r.opt_float("saturation", 0.0f, 10.0f)) job.saturation = *v;
   if (auto s = r.opt_str("pix_fmt", "\"yuv420p\" or \"yuv444p\"")) {
     std::string fmt = ascii_lower(*s);
     engine::validate_video_encode({engine::k_default_video_crf, fmt});
@@ -1208,7 +1222,8 @@ inline void parse_form_scalar(const std::string& name, const std::string& val, n
     std::int64_t iv = 0;
     if (!read_integer(val, iv)) throw BadRequest("'seed' must be an integer", "seed");
     j[name] = iv;
-  } else if (name == "cfg" || name == "guidance_scale" || name == "seconds" || name == "keyframe_until") {
+  } else if (name == "cfg" || name == "guidance_scale" || name == "seconds" || name == "keyframe_until" ||
+             name == "gamma" || name == "saturation") {
     double dv = 0;
     const auto [stop, ec] = std::from_chars(val.data(), val.data() + val.size(), dv);
     if (ec != std::errc{} || stop != val.data() + val.size() || !std::isfinite(dv))
